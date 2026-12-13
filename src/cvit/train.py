@@ -24,6 +24,7 @@ from torch.utils.data import DataLoader
 
 from cvit.data import cifar10_loaders
 from cvit.model import ViT, ViTConfig, count_parameters, save_checkpoint
+from cvit.tracking import NO_TRACKING, Tracker
 
 
 @dataclass
@@ -85,11 +86,12 @@ def fit(
     config: TrainConfig,
     device: torch.device,
     out_dir: Path | None = None,
+    tracker: Tracker = NO_TRACKING,
 ) -> list[dict[str, float]]:
     """Trains ``model`` with Adam and evaluates it after every epoch.
 
     Returns one dict of metrics per epoch. If ``out_dir`` is given, the metrics are written to
-    ``out_dir/metrics.json`` after each epoch.
+    ``out_dir/metrics.json`` after each epoch. Every epoch's metrics also go to ``tracker``.
     """
     model.to(device)
     optimizer = torch.optim.Adam(model.parameters(), lr=config.lr, weight_decay=config.weight_decay)
@@ -109,6 +111,7 @@ def fit(
                 "seconds": time.perf_counter() - start,
             }
         )
+        tracker.log_metrics({k: v for k, v in history[-1].items() if k != "epoch"}, step=epoch)
         print(
             f"epoch {epoch:3d}/{config.epochs}  "
             f"train loss {train_loss:.4f} acc {train_acc:.2%}  "
@@ -130,6 +133,7 @@ def main(argv: list[str] | None = None) -> None:
     parser.add_argument("--data-dir", type=Path, default=Path("data"))
     parser.add_argument("--out", type=Path, help="output directory (default: runs/<name>)")
     parser.add_argument("--device", default="cuda" if torch.cuda.is_available() else "cpu")
+    parser.add_argument("--no-mlflow", action="store_true", help="do not track the run in MLflow")
     args = parser.parse_args(argv)
 
     model_config, train_config = load_config(args.config)
@@ -155,9 +159,16 @@ def main(argv: list[str] | None = None) -> None:
     train_loader, test_loader = cifar10_loaders(
         args.data_dir, train_config.batch_size, train_config.num_workers, train_config.augment
     )
-    fit(model, train_loader, test_loader, train_config, torch.device(args.device), out_dir)
-    save_checkpoint(model, out_dir / "model.pt")
-    print(f"saved {out_dir / 'model.pt'}")
+    tracker = Tracker(enabled=not args.no_mlflow)
+    params = {**resolved, "parameters": params}
+    tags = {"config": args.config.name, "complex_valued": str(model_config.complex_valued)}
+    with tracker.run("cvit", out_dir.name, params, tags):
+        device = torch.device(args.device)
+        fit(model, train_loader, test_loader, train_config, device, out_dir, tracker)
+        save_checkpoint(model, out_dir / "model.pt")
+        print(f"saved {out_dir / 'model.pt'}")
+        files = ("config.yaml", "metrics.json", "model.pt")
+        tracker.log_artifacts(*(out_dir / name for name in files))
 
 
 if __name__ == "__main__":

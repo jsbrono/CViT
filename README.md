@@ -77,6 +77,15 @@ pytest
 On an RTX 4080, a 50-epoch run with augmentation took about 25 minutes for the ViT and about 50
 for the CViT. A complex multiplication costs four real ones.
 
+### Experiment tracking
+
+Each training run is also tracked in [MLflow](https://mlflow.org), under the `cvit` experiment: the config and parameter counts as parameters, train and test loss and accuracy every epoch, and the config, metrics and model as artifacts. Runs go to MLflow's local store by default, or wherever `MLFLOW_TRACKING_URI` points.
+
+```bash
+mlflow ui            # browse and compare runs at http://127.0.0.1:5000
+python -m cvit.train --config ... --no-mlflow   # train without tracking
+```
+
 ## Layout
 
 ```
